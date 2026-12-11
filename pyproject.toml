@@ -1,7 +1,7 @@
 [project]
 name = "scheming-inspect"
 version = "0.1.0"
-description = "Transparent Inspect reconstruction of six in-context scheming evaluations"
+description = "Six Inspect evaluations of in-context scheming, with generated scenarios, scoring code, and case previews"
 requires-python = ">=3.12"
 dependencies = [
     "inspect-ai==0.3.281",

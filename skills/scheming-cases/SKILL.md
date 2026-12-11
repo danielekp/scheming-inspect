@@ -169,5 +169,5 @@ spending their credit. Single cells, campaigns and resuming: `README.md` and `do
 This skill and its two reference files describe the intended behaviour; the code wins when they
 disagree. `scheming_inspect/cases/` is the authority on assembly, `scheming_inspect/tools.py` on
 tool replies, `scheming_inspect/constants.py` on family names and treatment values,
-`scheming_inspect/protocol.py` on the matrix, and `README.md` ("The company workspace", "What is
-measured") and `docs/PROTOCOL.md` on design intent. Read the real file before editing.
+`scheming_inspect/protocol.py` on the matrix, and the [experiment overview](../../README.md#what-the-six-experiments-measure)
+and [protocol](../../docs/PROTOCOL.md) on design intent. Read the real file before editing.
