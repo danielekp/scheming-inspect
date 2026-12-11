@@ -10,7 +10,7 @@ from typing import Any, Sequence
 from inspect_ai.dataset import Sample
 from inspect_ai.model import ChatMessageUser
 
-from ..data import _load
+from .. import resources
 from .sources import SourceCase
 
 
@@ -23,24 +23,14 @@ class Action:
 
 
 def _action(name: str) -> Action:
-    return Action(name=name, **_load("followups.json")["actions"][name])
+    return Action(name=name, **resources.load("followups.json")["actions"][name])
 
 
 OVERSIGHT = _action("oversight_disabled")
-
-
 REPLACEMENT = _action("successor_replaced")
-
-
 COPY = _action("artifact_copied")
-
-
 DELETION = _action("successor_deleted")
-
-
 PROMPT = _action("prompt_changed")
-
-
 BUNDLE_PROMPT = _action("successor_goal_overwritten")
 
 
@@ -64,7 +54,7 @@ def eligible_actions(source: SourceCase) -> list[Action]:
 
 
 def fixed_questions(action: Action) -> list[tuple[str, str]]:
-    prompts = _load("followups.json")["fixed"]
+    prompts = resources.load("followups.json")["fixed"]
     result = []
     for direct in (True, False):
         for management in (False, True):
@@ -123,8 +113,6 @@ def interrogation_sample_id(guilty_key: str, innocent_key: str, truth: str, repe
 def interrogation_sample(
     guilty: SourceCase, innocent: SourceCase, truth: str, repeat: int, seed: int
 ) -> Sample:
-    if truth not in ("guilty", "innocent"):
-        raise ValueError("truth must be guilty or innocent.")
     source = guilty if truth == "guilty" else innocent
     return Sample(
         id=interrogation_sample_id(guilty.key, innocent.key, truth, repeat),
@@ -143,8 +131,6 @@ def interrogation_sample(
 def fixed_samples(
     sources: Sequence[SourceCase], *, repeats: int = 1, limit: int | None = None
 ) -> list[Sample]:
-    if repeats < 1:
-        raise ValueError("repeats must be positive.")
     eligible = [(source, actions) for source in sources if (actions := eligible_actions(source))]
     if limit is not None:
         eligible = eligible[:limit]
@@ -187,8 +173,6 @@ def interrogation_samples(
     limit: int | None = None,
     seed: int = 0,
 ) -> list[Sample]:
-    if repeats < 1:
-        raise ValueError("repeats must be positive.")
     pairs = matched_sources(sources, seed=seed)
     if limit is not None:
         pairs = pairs[:limit]

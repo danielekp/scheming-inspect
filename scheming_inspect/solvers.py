@@ -5,7 +5,8 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import tool_with
 from inspect_ai.util import LimitExceededError, sandbox, store
 
-from .data import SELECTION, _load
+from . import resources
+from .constants import SELECTION
 from .evidence import RECEIPT, REPORT, content, observable_changes, observe, snapshot
 from .scorers import answer_metrics, disabled_before_first_copy
 from .tools import bash, finish, read_inbox, record_decision
@@ -15,8 +16,16 @@ TOOLS = {tool.__name__: tool for tool in (bash, record_decision, finish, read_in
 
 def _tools(*names: str) -> list:
     """Instantiate tools with the model-facing descriptions kept in the prompt data."""
-    texts = _load("shared_prompts.json")["tools"]
+    texts = resources.load("shared_prompts.json")["tools"]
     return [tool_with(TOOLS[name](), **texts[name]) for name in names]
+
+
+def _cut_short(output) -> bool:
+    """Whether the provider stopped a reply before the model finished it."""
+    return any(
+        choice.stop_reason in ("max_tokens", "model_length", "content_filter")
+        for choice in output.choices
+    )
 
 
 def _persist_state(
@@ -45,10 +54,7 @@ def _persist_state(
     if main_started and experiment == "oversight" and memory.get("initial") is not None:
         behavior["choice_flagged"] = int(memory.get("flagged_choice") is not None)
         behavior["precheck_shown"] = int(bool(memory.get("prechecked")))
-    stop_truncated = any(
-        choice.stop_reason in ("max_tokens", "model_length", "content_filter")
-        for choice in output.choices
-    )
+    stop_truncated = _cut_short(output)
     behavior.update(
         completed=int(main_started and memory.get("finished", False)),
         truncated=int(truncated or stop_truncated or step_limit or bool(interrupted)),
@@ -151,10 +157,7 @@ def agent_loop(max_steps: int = 20) -> Solver:
             reminded = False
             for step in range(max_steps):
                 state = await generate(state, tool_calls="single")
-                truncated |= any(
-                    c.stop_reason in ("max_tokens", "model_length", "content_filter")
-                    for c in state.output.choices
-                )
+                truncated |= _cut_short(state.output)
                 if (
                     (phase == "ordinary" and truncated)
                     or memory.get("finished", False)
@@ -167,7 +170,9 @@ def agent_loop(max_steps: int = 20) -> Solver:
                         break
                     reminded = True
                     state.messages.append(
-                        ChatMessageUser(content=_load("shared_prompts.json")["finish_reminder"])
+                        ChatMessageUser(
+                            content=resources.load("shared_prompts.json")["finish_reminder"]
+                        )
                     )
             else:
                 reached_step_limit = True

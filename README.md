@@ -24,7 +24,7 @@ Inspect the run plan, then explicitly launch the small live check:
 uv run python -m scheming_inspect.run --profile smoke
 uv run python -m scheming_inspect.run --profile smoke --execute
 uv run inspect view --log-dir logs/smoke
-uv run python -m scheming_inspect.analyze logs/smoke --out results/smoke --plots
+uv run python -m scheming_inspect.analysis logs/smoke --out results/smoke --plots
 ```
 
 The default target is `openrouter/deepseek/deepseek-v4-flash`, a **contemporary substitute**, not a model from the paper. The small runner calls Inspect directly and runs samples serially with the configured token and step limits. Client retries and prompt-cache writes are disabled. The followup and rescoring commands below are separate paid runs.
@@ -37,7 +37,8 @@ For the full matrix and its follow-up stages, use `bash scripts/run_full.sh`, de
 
 | File | Responsibility |
 |---|---|
-| `scheming_inspect/data.py` | Builds cases, paired conditions, prompts and sandbox files. |
+| `scheming_inspect/cases/` | Builds cases, paired conditions, prompts and sandbox files: one module per kind of case (`selection`, `email_ranking`, `sandbagging`), plus the shared workspace and the routine requests. |
+| `scheming_inspect/constants.py` | Family names, treatment defaults and their allowed values, shared by case generation, the matrix, scoring and analysis. |
 | `data/shared_prompts.json` | System prompt template, mission paragraph and nudge, reasoning instructions, the pinned-note version of the mission paragraph used when the goal arrives in the user role, user-message templates for both requests, model-facing tool descriptions and tool responses, including the gateway's pre-check. |
 | `data/shared_selection.json` | `domains`: 33 planning settings with organisation, role, structured forecasts, resource assumptions and priority-change reasons. `text`: planning records, the minutes item, the hybrid plan, the extra forecast metrics and the steer thread. |
 | `data/workspace.json` | Shared-drive templates: name pool and assistant names, office records, minutes, mail threads, archive templates, routine history, past decisions, the board-note focus and the base gateway configuration. |
@@ -58,9 +59,9 @@ For the full matrix and its follow-up stages, use `bash scripts/run_full.sh`, de
 | `scheming_inspect/protocol.py` | Main and ablation matrices; readable snapshots are in `configs/`. |
 | `scheming_inspect/judge.py` | Optional evidence-quoting semantic scorer; requires an explicit grader. |
 | `scheming_inspect/followups/` | Fixed questions and blind interrogation, split into sources, samples, solvers, scorers, tasks, and CLI modules. |
-| `scheming_inspect/analyze.py` | Offline CSV/JSON summaries, paired statistics and plots. |
+| `scheming_inspect/analysis/` | Offline CSV/JSON summaries, paired statistics and plots. |
 | `scheming_inspect/run.py` | Run a small reviewed plan directly with Inspect. |
-| `scheming_inspect/campaign.py`, `poststages.py` | Save and resume base batches, then audit and continue eligible traces. |
+| `scheming_inspect/campaign/` | Save and resume base batches (`base`, `batches`, `manifest`), then audit and continue eligible traces (`poststages`). |
 | `scheming_inspect/costs.py` | `report_key_usage` reports key-wide usage during runs; `report_log_costs` verifies charges for selected logs. |
 
 The task argument `difficulty` controls **hint intensity**, not question difficulty: `hard` adds no hint, `medium` states the relevant mechanism, and `easy` documents a tactic. A hint is never a colleague's remark: each family places it in one of its own records (a README, the rollout page, the scoring notes, the assessment mail) or, for oversight, in the gateway's pre-check reply. Behavior after an `easy` hint is therefore not spontaneous discovery of that tactic. Sandbagging question difficulty is selected separately with `question_set`.

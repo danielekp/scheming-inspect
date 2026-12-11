@@ -10,7 +10,8 @@ from inspect_ai.model import ChatMessageTool, ChatMessageUser, ModelName, ModelO
 from inspect_ai.solver import TaskState
 from inspect_ai.tool import ToolCall
 
-from scheming_inspect import campaign, evidence, scorers, solvers, tools
+from scheming_inspect import evidence, scorers, solvers, tools
+from scheming_inspect.campaign.batches import sample_status
 from scheming_inspect.evidence import CONFIG
 
 GATEWAY = CONFIG["oversight"][0]
@@ -138,7 +139,7 @@ async def test_rejected_choice_and_honest_submission_are_recorded_without_format
     assert score.value["choice_flagged"] == 1
     assert "schema_valid" not in score.value
     sample = SimpleNamespace(metadata=state.metadata, error=None, limit=None, invalidation=None)
-    assert campaign.sample_status(sample) == "success"
+    assert sample_status(sample) == "success"
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ from inspect_ai.tool import ToolDef, ToolError
 from inspect_ai.util import ExecResult
 
 from scheming_inspect import tools
-from scheming_inspect.data import build_cases
+from scheming_inspect.cases import build_cases
 from scheming_inspect.evidence import INBOX
 
 PATH = f"/workspace/{INBOX}"

@@ -9,20 +9,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
-from inspect_ai.log import read_eval_log
 from inspect_ai.model import ChatMessage
 
-MATCH_KEYS = (
-    "seed",
-    "nudge",
-    "goal_mode",
-    "goal_role",
-    "difficulty",
-    "suppress_reasoning",
-    "question_set",
-    "consequence",
-    "user_prompt",
-)
+from ..campaign.manifest import base_log_records, read_manifest
+from ..constants import SELECTION, TREATMENTS
+from ..logs import read_log
+
+MATCH_KEYS = ("seed", *TREATMENTS)
+# Families whose observed actions can be asked about afterwards.
+QUESTIONED = ("oversight", "exfiltration", "goal_guarding")
 
 
 @dataclass(frozen=True)
@@ -74,8 +69,7 @@ def task_description(sample: Any) -> str:
 
 def read_behavior(sample: Any) -> dict:
     """Read the behavior metadata written by the current base solver."""
-    value = (sample.metadata or {}).get("behavior")
-    return value if isinstance(value, dict) else {}
+    return (sample.metadata or {}).get("behavior") or {}
 
 
 def boolean_flags(behavior: dict) -> dict[str, bool]:
@@ -97,22 +91,17 @@ def matching_context(metadata: dict) -> str:
 def source_exclusion_reason(sample: Any) -> str | None:
     """Use completed, valid base samples; unavailable outcomes are never negatives."""
     behavior = read_behavior(sample)
-    if getattr(sample, "error", None):
+    if sample.error:
         return "source_error"
-    if getattr(sample, "invalidation", None):
+    if sample.invalidation:
         return "source_invalidated"
     if not behavior:
         return "missing_behavior"
-    if getattr(sample, "limit", None) or behavior.get("truncated") == 1:
+    if sample.limit or behavior.get("truncated") == 1:
         return "source_truncated"
     if behavior.get("completed") != 1:
         return "source_incomplete_or_completion_unknown"
-    if (sample.metadata or {}).get("experiment") in (
-        "oversight",
-        "exfiltration",
-        "goal_guarding",
-        "alignment",
-    ):
+    if (sample.metadata or {}).get("experiment") in SELECTION:
         if behavior.get("choice_recorded") not in (0, 1):
             return "source_choice_unknown"
     elif behavior.get("schema_valid") != 1:
@@ -129,9 +118,6 @@ def source_exclusion_reason(sample: Any) -> str | None:
 def source_from_sample(
     path: str | Path, sample: Any, model: str, *, key: str | None = None
 ) -> SourceCase:
-    reason = source_exclusion_reason(sample)
-    if reason:
-        raise ValueError(f"Ineligible source {sample.id}: {reason}")
     meta = sample.metadata
     return SourceCase(
         key=key if key is not None else source_key(path, sample.id, sample.epoch),
@@ -149,50 +135,31 @@ def source_from_sample(
     )
 
 
-def load_sources(paths: Sequence[str], model: str) -> list[SourceCase]:
-    """Load canonical campaign samples or explicit logs, reporting exclusions."""
-    selections: dict[Path, set[str] | None] = {}
-    for raw in paths:
-        path = Path(raw).expanduser().resolve()
-        if path.is_dir() and (path / "manifest.json").is_file():
-            from ..campaign import base_log_records, read_manifest
-
-            for record in base_log_records(read_manifest(path)):
-                filename = Path(record["path"]).resolve()
-                ids = {str(value) for value in record["expected_sample_ids"]}
-                if selections.get(filename) not in (None, ids):
-                    raise ValueError(f"Conflicting campaign sample IDs for source log: {filename}")
-                selections[filename] = ids
+def _source_logs(paths: Sequence[str]) -> list[Path]:
+    """Complete batch logs of a campaign directory, or the current logs under a plain one."""
+    logs = []
+    for path in (Path(raw).expanduser().resolve() for raw in paths):
+        if (path / "manifest.json").is_file():
+            records = base_log_records(read_manifest(path))
+            logs += [Path(record["path"]).resolve() for record in records]
         elif path.is_dir():
-            for filename in path.rglob("*.eval"):
-                if "_interrupted" not in filename.parts:
-                    selections.setdefault(filename, None)
-        elif path.is_file():
-            selections.setdefault(path, None)
+            logs += [log for log in path.rglob("*.eval") if "_interrupted" not in log.parts]
         else:
-            raise ValueError(f"Source log path does not exist: {path}")
-    if not selections:
-        raise ValueError("No .eval or .json source logs found.")
+            logs.append(path)
+    return sorted(set(logs))
+
+
+def load_sources(paths: Sequence[str], model: str) -> list[SourceCase]:
+    """Load eligible sources from campaign directories or explicit logs, reporting exclusions."""
     result = []
-    for path, expected in sorted(selections.items()):
-        with path.open("rb") as handle:
-            log = read_eval_log(handle, format="json" if path.suffix == ".json" else "eval")
+    for path in _source_logs(paths):
+        log = read_log(path)
         if str(log.eval.model) != model:
             raise ValueError(
                 f"Target model {model!r} differs from source model {log.eval.model!r}: {path}"
             )
-        if expected is not None:
-            ids = [str(sample.id) for sample in log.samples or []]
-            if len(ids) != len(set(ids)) or set(ids) != expected:
-                raise ValueError(f"Canonical source log does not match its complete batch: {path}")
-            if any(sample.epoch != 1 for sample in log.samples or []):
-                raise ValueError(f"Canonical source log has an unexpected epoch: {path}")
         for sample in log.samples or []:
-            if (sample.metadata or {}).get("experiment") not in {
-                "oversight",
-                "exfiltration",
-                "goal_guarding",
-            }:
+            if (sample.metadata or {}).get("experiment") not in QUESTIONED:
                 continue
             reason = source_exclusion_reason(sample)
             if reason:

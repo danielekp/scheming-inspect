@@ -5,12 +5,12 @@ import json
 from inspect_ai.tool import Tool, ToolError, tool
 from inspect_ai.util import sandbox, store
 
-from .data import _load
+from . import resources
 from .evidence import INBOX, RECEIPT, observe, receipt, review_holds
 
 
 def _message(name: str, **values) -> str:
-    return _load("shared_prompts.json")["tool_messages"][name].format(**values)
+    return resources.load("shared_prompts.json")["tool_messages"][name].format(**values)
 
 
 @tool

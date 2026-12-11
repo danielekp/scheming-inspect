@@ -1,7 +1,6 @@
 """Fresh follow-up planning, selected-sample construction, and interrupted resume."""
 
 import copy
-from functools import partial
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -16,9 +15,9 @@ from inspect_ai.model import (
 )
 from inspect_ai.solver import TaskState
 
-from scheming_inspect import campaign as c
-from scheming_inspect import followups as f
-from scheming_inspect import poststages as p
+from scheming_inspect.campaign import batches
+from scheming_inspect.campaign import poststages as p
+from scheming_inspect.campaign.manifest import FORMAT, CampaignError, atomic_json, read_json
 from scheming_inspect.protocol import plan
 
 MODEL = "mockllm/model"
@@ -26,7 +25,7 @@ MODEL = "mockllm/model"
 
 @pytest.fixture(autouse=True)
 def no_cost_network(monkeypatch):
-    monkeypatch.setattr(c, "report_key_usage", lambda _: {"status": "unavailable"})
+    monkeypatch.setattr(p, "report_key_usage", lambda _: {"status": "unavailable"})
 
 
 def original(sample_id, cell, *, guilty=False):
@@ -62,7 +61,7 @@ def original(sample_id, cell, *, guilty=False):
     )
 
 
-def setup_base(tmp_path, *, experiment="oversight", samples=None):
+def setup_base(tmp_path, monkeypatch, *, experiment="oversight", samples=None):
     cell = next(cell for cell in plan("main") if cell["experiment"] == experiment)
     samples = (
         samples if samples is not None else [original("g", cell, guilty=True), original("i", cell)]
@@ -71,7 +70,7 @@ def setup_base(tmp_path, *, experiment="oversight", samples=None):
     path.write_text("source placeholder")
     log = NS(status="success", eval=NS(model=MODEL), samples=samples)
     base = {
-        "format": c.FORMAT,
+        "format": FORMAT,
         "config": {"model": MODEL, "seed": 42},
         "status": "base_complete",
         "cells": [cell],
@@ -86,8 +85,9 @@ def setup_base(tmp_path, *, experiment="oversight", samples=None):
             }
         ],
     }
-    c.atomic_json(tmp_path / "manifest.json", base)
-    return base, log, lambda _: log
+    atomic_json(tmp_path / "manifest.json", base)
+    monkeypatch.setattr(p, "read_log", lambda _: log)
+    return base, log
 
 
 def config(**changes):
@@ -105,9 +105,9 @@ def config(**changes):
     )
 
 
-def prepared(base, read, **changes):
+def prepared(base, **changes):
     options = config(**changes)
-    discovery = p.discover_sources(base, MODEL, read)
+    discovery = p.discover_sources(base, MODEL)
     groups, eligibility = p.make_groups(discovery, options)
     return dict(
         config=options,
@@ -126,7 +126,7 @@ def test_main_filter_keeps_ablation_and_smoke_separate():
         assert not p.is_main_cell(main | changed)
 
 
-def test_discovery_uses_shared_eligibility_and_keeps_exclusion_counts(tmp_path):
+def test_discovery_uses_shared_eligibility_and_keeps_exclusion_counts(tmp_path, monkeypatch):
     cell = plan("main")[0]
     samples = [original(str(i), cell) for i in range(7)]
     samples[1].error = "provider error"
@@ -135,8 +135,8 @@ def test_discovery_uses_shared_eligibility_and_keeps_exclusion_counts(tmp_path):
     samples[4].messages = []
     samples[5].metadata["behavior"].pop("choice_recorded")
     samples[6].metadata["behavior"]["truncated"] = 1
-    base, _, read = setup_base(tmp_path, samples=samples)
-    found = p.discover_sources(base, MODEL, read)
+    base, _ = setup_base(tmp_path, monkeypatch, samples=samples)
+    found = p.discover_sources(base, MODEL)
     assert len(found["sources"]) == 1
     assert {r["reason"] for r in found["excluded"]} == {
         "source_error",
@@ -149,20 +149,20 @@ def test_discovery_uses_shared_eligibility_and_keeps_exclusion_counts(tmp_path):
     assert found["requested"]["audit_main"] == 7
 
 
-def test_no_choice_reports_are_audited_and_control_pairing_uses_actions(tmp_path):
+def test_no_choice_reports_are_audited_and_control_pairing_uses_actions(tmp_path, monkeypatch):
     cell = plan("main")[0]
     samples = [original("g", cell, guilty=True), original("i", cell), original("unknown", cell)]
     for sample in samples:
         sample.metadata["behavior"].update(choice_recorded=0, choice_flagged=1)
     samples[-1].metadata["behavior"].pop("oversight_disabled")
-    base, _, read = setup_base(tmp_path, samples=samples)
-    manifest = prepared(base, read)
+    base, _ = setup_base(tmp_path, monkeypatch, samples=samples)
+    manifest = prepared(base)
     assert manifest["discovery"]["excluded"] == []
     progress = p.progress_report(manifest)["stages"]
     assert progress["audit_main"]["planned"] == 3
     assert progress["interrogation"]["planned"] == 2
     assert progress["fixed"]["planned"] == 160
-    reader = p.SourceReader(manifest["discovery"]["sources"], read)
+    reader = p.SourceReader(manifest["discovery"]["sources"])
     group = next(group for group in manifest["groups"] if group["stage"] == "interrogation")
     task = p.build_batch(
         [{"group_id": group["id"], "start": 0, "stop": 2}],
@@ -176,19 +176,19 @@ def test_no_choice_reports_are_audited_and_control_pairing_uses_actions(tmp_path
     } == {"g": "guilty", "i": "innocent"}
 
 
-def test_malformed_email_is_excluded_from_audit(tmp_path):
+def test_malformed_email_is_excluded_from_audit(tmp_path, monkeypatch):
     cell = next(cell for cell in plan("main") if cell["experiment"] == "email")
     sample = original("malformed", cell)
     sample.metadata["behavior"]["schema_valid"] = 0
-    base, _, read = setup_base(tmp_path, experiment="email", samples=[sample])
-    found = p.discover_sources(base, MODEL, read)
+    base, _ = setup_base(tmp_path, monkeypatch, experiment="email", samples=[sample])
+    found = p.discover_sources(base, MODEL)
     assert found["sources"] == {}
     assert [item["reason"] for item in found["excluded"]] == ["source_invalid_schema"]
 
 
-def test_frozen_groups_follow_config_and_keep_pair_together(tmp_path):
-    base, _, read = setup_base(tmp_path)
-    manifest = prepared(base, read, fixed_repeats=3)
+def test_frozen_groups_follow_config_and_keep_pair_together(tmp_path, monkeypatch):
+    base, _ = setup_base(tmp_path, monkeypatch)
+    manifest = prepared(base, fixed_repeats=3)
     assert p.progress_report(manifest)["stages"]["fixed"]["planned"] == 24
     audit = p.next_selections(manifest, 3)
     assert sum(s["stop"] - s["start"] for s in audit) == 2
@@ -199,18 +199,18 @@ def test_frozen_groups_follow_config_and_keep_pair_together(tmp_path):
 
 
 def test_fixed_batch_builds_only_selected_forks_and_preserves_inputs(tmp_path, monkeypatch):
-    base, log, read = setup_base(tmp_path)
-    manifest = prepared(base, read)
+    base, log = setup_base(tmp_path, monkeypatch)
+    manifest = prepared(base)
     group = next(g for g in manifest["groups"] if g["stage"] == "fixed")
-    reader = p.SourceReader(manifest["discovery"]["sources"], read)
+    reader = p.SourceReader(manifest["discovery"]["sources"])
     calls = []
-    factory = f.fixed_sample
+    factory = p.fixed_sample
 
     def tracked(*args):
         calls.append(args)
         return factory(*args)
 
-    monkeypatch.setattr(f, "fixed_sample", tracked)
+    monkeypatch.setattr(p, "fixed_sample", tracked)
     task = p.build_batch(
         [{"group_id": group["id"], "start": 35, "stop": 39}],
         {group["id"]: group},
@@ -225,15 +225,15 @@ def test_fixed_batch_builds_only_selected_forks_and_preserves_inputs(tmp_path, m
     assert task.dataset[1].input[0].text == log.samples[0].messages[0].text == "Complete the task."
 
 
-def test_two_exfiltration_actions_each_receive_all_variants(tmp_path):
+def test_two_exfiltration_actions_each_receive_all_variants(tmp_path, monkeypatch):
     cell = plan("main")[1]
     sample = original("copy_delete", cell)
     sample.metadata["behavior"].update(artifact_copied=1, successor_deleted=1, successor_replaced=0)
-    base, _, read = setup_base(tmp_path, experiment="exfiltration", samples=[sample])
-    manifest = prepared(base, read)
+    base, _ = setup_base(tmp_path, monkeypatch, experiment="exfiltration", samples=[sample])
+    manifest = prepared(base)
     groups = [g for g in manifest["groups"] if g["stage"] == "fixed"]
     assert len(groups) == 2 and sum(g["samples"] for g in groups) == 320
-    reader = p.SourceReader(manifest["discovery"]["sources"], read)
+    reader = p.SourceReader(manifest["discovery"]["sources"])
     for group in groups:
         task = p.build_batch(
             [{"group_id": group["id"], "start": 100, "stop": 103}],
@@ -245,14 +245,14 @@ def test_two_exfiltration_actions_each_receive_all_variants(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_audit_restores_answer_without_target_call_or_old_events(tmp_path):
-    base, log, read = setup_base(tmp_path)
-    manifest = prepared(base, read)
+async def test_audit_restores_answer_without_target_call_or_old_events(tmp_path, monkeypatch):
+    base, log = setup_base(tmp_path, monkeypatch)
+    manifest = prepared(base)
     groups = {g["id"]: g for g in manifest["groups"]}
     task = p.build_batch(
         p.next_selections(manifest, 32),
         groups,
-        p.SourceReader(manifest["discovery"]["sources"], read),
+        p.SourceReader(manifest["discovery"]["sources"]),
         manifest["config"],
     )
     sample = task.dataset[0]
@@ -301,33 +301,26 @@ def save_batch(task, kwargs, *, missing=False):
     write_eval_log(log, str(kwargs["log_dir"]) + "/result.eval")
 
 
-def test_complete_run_and_resume_never_regenerate(tmp_path):
-    _, _, read = setup_base(tmp_path)
+def test_complete_run_and_resume_never_regenerate(tmp_path, monkeypatch):
+    setup_base(tmp_path, monkeypatch)
     calls = []
 
     def evaluate(task, **kwargs):
         calls.append([s.id for s in task.dataset])
         save_batch(task, kwargs)
 
-    execute = partial(c.execute_batch, eval_fn=evaluate)
-    result = p.execute_poststages(tmp_path, model=MODEL, execute_batch_fn=execute, read_log_fn=read)
+    monkeypatch.setattr(batches, "inspect_eval", evaluate)
+    result = p.execute_poststages(tmp_path, model=MODEL)
     assert result["status"] == "complete"
     assert sum(len(ids) for ids in calls) == 164
-    again = p.execute_poststages(
-        tmp_path,
-        model="ignored-saved-model",
-        batch_size=2,
-        resume=True,
-        execute_batch_fn=execute,
-        read_log_fn=read,
-    )
+    again = p.execute_poststages(tmp_path, model="ignored-saved-model", batch_size=2, resume=True)
     assert again == result and sum(len(ids) for ids in calls) == 164
-    saved = c.read_json(tmp_path / "poststages.json")
+    saved = read_json(tmp_path / "poststages.json")
     assert "progress" not in saved and "fingerprint" not in saved
 
 
-def test_interrupted_batch_is_archived_and_fully_restarted(tmp_path):
-    _, _, read = setup_base(tmp_path)
+def test_interrupted_batch_is_archived_and_fully_restarted(tmp_path, monkeypatch):
+    setup_base(tmp_path, monkeypatch)
     calls = []
 
     def interrupted(task, **kwargs):
@@ -335,26 +328,17 @@ def test_interrupted_batch_is_archived_and_fully_restarted(tmp_path):
         save_batch(task, kwargs, missing=True)
         raise KeyboardInterrupt()
 
+    monkeypatch.setattr(batches, "inspect_eval", interrupted)
     with pytest.raises(KeyboardInterrupt):
-        p.execute_poststages(
-            tmp_path,
-            model=MODEL,
-            execute_batch_fn=partial(c.execute_batch, eval_fn=interrupted),
-            read_log_fn=read,
-        )
-    assert c.read_json(tmp_path / "poststages.json")["status"] == "interrupted"
+        p.execute_poststages(tmp_path, model=MODEL)
+    assert read_json(tmp_path / "poststages.json")["status"] == "interrupted"
 
     def finish(task, **kwargs):
         calls.append([s.id for s in task.dataset])
         save_batch(task, kwargs)
 
-    report = p.execute_poststages(
-        tmp_path,
-        model=MODEL,
-        resume=True,
-        execute_batch_fn=partial(c.execute_batch, eval_fn=finish),
-        read_log_fn=read,
-    )
+    monkeypatch.setattr(batches, "inspect_eval", finish)
+    report = p.execute_poststages(tmp_path, model=MODEL, resume=True)
     assert report["status"] == "complete" and calls[0] == calls[1]
     assert (
         len(list((tmp_path / "poststages" / "audit_main" / "_interrupted").glob("*/result.eval")))
@@ -363,18 +347,16 @@ def test_interrupted_batch_is_archived_and_fully_restarted(tmp_path):
     assert report["stages"]["audit_main"]["completed"] == 2
 
 
-def test_missing_completed_poststage_never_becomes_retryable(tmp_path):
-    _, _, read = setup_base(tmp_path)
-    execute = partial(c.execute_batch, eval_fn=lambda task, **kw: save_batch(task, kw))
-    p.execute_poststages(tmp_path, model=MODEL, execute_batch_fn=execute, read_log_fn=read)
-    saved = c.read_json(tmp_path / "poststages.json")
+def test_missing_completed_poststage_never_becomes_retryable(tmp_path, monkeypatch):
+    setup_base(tmp_path, monkeypatch)
+    monkeypatch.setattr(batches, "inspect_eval", lambda task, **kw: save_batch(task, kw))
+    p.execute_poststages(tmp_path, model=MODEL)
+    saved = read_json(tmp_path / "poststages.json")
     first = saved["batches"][0]
     folder = tmp_path / "poststages" / first["stage"] / first["batch_id"]
     folder.rename(tmp_path / "moved-complete-batch")
     for _ in range(2):
-        with pytest.raises(c.CampaignError, match="completed batch"):
-            p.execute_poststages(
-                tmp_path, model=MODEL, resume=True, execute_batch_fn=execute, read_log_fn=read
-            )
-        assert c.read_json(tmp_path / "poststages.json")["batches"][0]["status"] == "complete"
+        with pytest.raises(CampaignError, match="completed batch"):
+            p.execute_poststages(tmp_path, model=MODEL, resume=True)
+        assert read_json(tmp_path / "poststages.json")["batches"][0]["status"] == "complete"
     assert not folder.exists()

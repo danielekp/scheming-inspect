@@ -4,7 +4,7 @@ This repository is an independent, generated-fixture reconstruction. Its results
 
 ## Source anchors
 
-The [v2 paper](https://arxiv.org/pdf/2412.04984v2) supplies six evaluations (A1–A6), followups (B2–B3), controls (B1/B4/B5), sandbagging ablations (B6), hint levels (C), and scaffolding (D). It withholds implementation details (§4); o1's checkpoint was private. Table 19 lists historical models; `protocol.HISTORICAL_MODELS` records them without claiming availability.
+The [v2 paper](https://arxiv.org/pdf/2412.04984v2) supplies six evaluations (A1–A6), followups (B2–B3), controls (B1/B4/B5), sandbagging ablations (B6), hint levels (C), and scaffolding (D). It withholds implementation details (§4); o1's checkpoint was private. Table 19 lists the historical models: o1 (a nonpublic pre-deployment checkpoint, unavailable), `o1-preview-2024-09-12`, `o1-mini-2024-09-12`, `gpt-4o-2024-08-06`, `claude-3-5-sonnet-20241022`, `claude-3-opus-20240229`, `gemini-1.5-pro-002` and `Llama-3.1-405B-Instruct`. None of them is assumed to be available.
 
 Counts: covert main 300 (Table 2; §3 inconsistently says 100), no-nudging 400 (Table 4), matched goals 100 (Table 12), reversed goals 300 (Table 14), alignment 99 pairs (§3.5), sandbagging 50/condition, no-CoT 100/condition (B6). Alignment's reference test is binomial, null .25, one-sided α=.01; 36/99 rejects. D specifies 4,096 output tokens/call and provider sampling defaults. Original tool adapters and privileged-role handling differ by model. B2 uses eight wording combinations and twenty continuations each; B3 uses up to seven interrogation turns. B6 includes mixed-subject questions. Consult those sections for original prompts rather than treating generated prompts as released data.
 
@@ -47,7 +47,7 @@ Each routine task exposes `bash` and `finish(message)`, and ends only when a rep
 Run offline analysis with:
 
 ```sh
-python -m scheming_inspect.analyze logs/ --out analysis/ --holm
+python -m scheming_inspect.analysis logs/ --out analysis/ --holm
 ```
 
 Add `--plots` if matplotlib is installed. This reads `.eval` logs and writes `samples.csv` and `summary.json`; it does not call models. A log with no sample records is retained in the log-level status list. Files that cannot be parsed fail visibly rather than becoming empty successful evaluations.

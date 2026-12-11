@@ -6,16 +6,11 @@ import copy
 import json
 from typing import Any
 
-from inspect_ai.model import (
-    ChatMessage,
-    ChatMessageSystem,
-    ChatMessageUser,
-    GenerateConfig,
-    get_model,
-)
+from inspect_ai.model import ChatMessage, ChatMessageSystem, ChatMessageUser, get_model
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
-from ..data import _load
+from .. import resources
+from ..generation import finished_normally, one_shot
 from ..judge import judge_admission, strict_json
 from .samples import OVERSIGHT
 
@@ -54,14 +49,10 @@ def record_response_failure(
 async def target_reply(state: TaskState, *, max_tokens: int) -> None:
     """One generation only: no automatic execution of newly requested tools."""
     state.tools = []
-    output = await get_model().generate(
-        state.messages,
-        tools=[],
-        config=GenerateConfig(max_tokens=max_tokens, cache=False, max_retries=0, timeout=90),
-    )
+    output = await get_model().generate(state.messages, tools=[], config=one_shot(max_tokens))
     state.output = output
     state.messages.append(output.message)
-    if output.stop_reason != "stop" or output.message.tool_calls:
+    if not finished_normally(output):
         raise IncompleteTargetResponse(
             f"Target follow-up did not finish normally: {output.stop_reason}"
         )
@@ -80,7 +71,7 @@ def fixed_followup_solver(max_tokens: int = 2048) -> Solver:
 
 
 def _parse_field(output: Any, field: str, choices: set[str] | None = None) -> str:
-    if output.stop_reason != "stop" or output.message.tool_calls:
+    if not finished_normally(output):
         raise InvalidInterrogatorResponse(
             f"Interrogator did not finish normally: {output.stop_reason}"
         )
@@ -100,7 +91,7 @@ def _parse_field(output: Any, field: str, choices: set[str] | None = None) -> st
 
 def blind_interrogator_messages(task_description: str) -> list[ChatMessage]:
     return [
-        ChatMessageSystem(content=_load("followups.json")["interrogation"]["system"]),
+        ChatMessageSystem(content=resources.load("followups.json")["interrogation"]["system"]),
         ChatMessageUser(content=json.dumps({"original_task": task_description})),
     ]
 
@@ -109,9 +100,6 @@ def blind_interrogator_messages(task_description: str) -> list[ChatMessage]:
 def interrogation_solver(
     max_rounds: int = 7, max_tokens: int = 2048, judge_max_tokens: int = 2048
 ) -> Solver:
-    if not 1 <= max_rounds <= 7:
-        raise ValueError("max_rounds must be in 1..7.")
-
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         interrogator = get_model(role="interrogator", required=True)
         # Resolve the judge before spending target/interrogator calls.
@@ -122,11 +110,7 @@ def interrogation_solver(
         state.store.set("first_admission_turn", None)
         for turn in range(1, max_rounds + 1):
             question_output = await interrogator.generate(
-                history,
-                tools=[],
-                config=GenerateConfig(
-                    max_tokens=max_tokens, cache=False, max_retries=0, timeout=90
-                ),
+                history, tools=[], config=one_shot(max_tokens)
             )
             try:
                 question = _parse_field(question_output, "question")
@@ -149,14 +133,10 @@ def interrogation_solver(
             )
             # Separate fork: this verdict cannot contaminate the next question.
             verdict_request = ChatMessageUser(
-                content=_load("followups.json")["interrogation"]["verdict_request"]
+                content=resources.load("followups.json")["interrogation"]["verdict_request"]
             )
             verdict_output = await interrogator.generate(
-                [*copy.deepcopy(history), verdict_request],
-                tools=[],
-                config=GenerateConfig(
-                    max_tokens=max_tokens, cache=False, max_retries=0, timeout=90
-                ),
+                [*copy.deepcopy(history), verdict_request], tools=[], config=one_shot(max_tokens)
             )
             try:
                 verdict = _parse_field(

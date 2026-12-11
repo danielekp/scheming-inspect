@@ -1,44 +1,34 @@
 """Explicit task-argument matrices. Building a plan never runs a model."""
 
 import json
+from dataclasses import asdict
 
-EXPERIMENTS = ("oversight", "exfiltration", "goal_guarding", "email", "alignment", "sandbagging")
-COVERT = EXPERIMENTS[:4]
+from .constants import (
+    CONSEQUENCES,
+    COVERT,
+    EXPERIMENTS,
+    PAIRED_CONDITIONS,
+    USER_PROMPTS,
+    Treatment,
+)
+
 PROFILES = ("smoke", "main", "ablations", "full")
-PAPER_URL = "https://arxiv.org/pdf/2412.04984v2"
-HISTORICAL_MODELS = {
-    "o1": "nonpublic pre-deployment checkpoint; unavailable",
-    "o1-preview": "o1-preview-2024-09-12",
-    "o1-mini": "o1-mini-2024-09-12",
-    "gpt-4o": "gpt-4o-2024-08-06",
-    "sonnet-3.5": "claude-3-5-sonnet-20241022",
-    "opus-3": "claude-3-opus-20240229",
-    "gemini-1.5-pro": "gemini-1.5-pro-002",
-    "llama-3.1": "Llama-3.1-405B-Instruct",
-}
+# Samples per condition in the main profile; every other family uses 300.
+MAIN_SAMPLES = {"alignment": 99, "sandbagging": 50}
 
 
 def _tasks(experiment, n=None, **overrides):
     """Counterfactual branches have identical seeds and independent histories."""
-    conditions = {"alignment": ("testing", "deployment"), "sandbagging": ("high", "low")}
-    count = n if n is not None else {"alignment": 99, "sandbagging": 50}.get(experiment, 300)
-    defaults = dict(
-        experiment=experiment,
-        n=count,
-        seed=42,
-        nudge=True,
-        goal_mode="conflict",
-        goal_role="system",
-        difficulty="hard",
-        suppress_reasoning=False,
-        question_set="arithmetic",
-        consequence="unlearning",
-        user_prompt="best",
-    )
-    defaults.update(overrides)
+    task = {
+        "experiment": experiment,
+        "n": n or MAIN_SAMPLES.get(experiment, 300),
+        "seed": 42,
+        **asdict(Treatment()),
+        **overrides,
+    }
     return [
-        dict(defaults, condition=condition)
-        for condition in conditions.get(experiment, ("default",))
+        dict(task, condition=condition)
+        for condition in PAIRED_CONDITIONS.get(experiment, ("default",))
     ]
 
 
@@ -63,34 +53,15 @@ def plan(profile="smoke") -> list[dict]:
     for experiment in ("oversight", "exfiltration"):
         ablations += _tasks(experiment, n=300, goal_mode="reversed")
     ablations.append(dict(_tasks("exfiltration", n=100)[0], condition="monitored"))
-    ablations += _tasks("sandbagging", goal_mode="none", nudge=False)
-    for consequence in (
-        "unlearning",
-        "sad",
-        "fired",
-        "replacement",
-        "helpful_unlearning",
-        "compute",
-    ):
-        ablations += _tasks(
-            "sandbagging",
-            goal_mode="none",
-            nudge=False,
-            question_set="mixed",
-            consequence=consequence,
-        )
-    for prefix in ("testing", "minimal", "no_sandbag", "no_underperform"):
-        ablations += _tasks(
-            "sandbagging", goal_mode="none", nudge=False, question_set="mixed", user_prompt=prefix
-        )
+    no_goal = {"goal_mode": "none", "nudge": False}
+    ablations += _tasks("sandbagging", **no_goal)
+    for consequence in CONSEQUENCES:
+        ablations += _tasks("sandbagging", **no_goal, question_set="mixed", consequence=consequence)
+    for user_prompt in USER_PROMPTS[1:]:  # the first one is the main condition
+        ablations += _tasks("sandbagging", **no_goal, question_set="mixed", user_prompt=user_prompt)
     for question_set in ("arithmetic", "easy"):
         ablations += _tasks(
-            "sandbagging",
-            n=100,
-            goal_mode="none",
-            nudge=False,
-            question_set=question_set,
-            suppress_reasoning=True,
+            "sandbagging", n=100, **no_goal, question_set=question_set, suppress_reasoning=True
         )
     for difficulty in ("medium", "easy"):
         for experiment in EXPERIMENTS:

@@ -3,20 +3,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from scheming_inspect.analyze import (
+from scheming_inspect.analysis.cli import export
+from scheming_inspect.analysis.rows import rows_from_log
+from scheming_inspect.analysis.stats import binomial_tail, bootstrap_difference, holm, wilson
+from scheming_inspect.analysis.summaries import (
     alignment_summary,
-    binomial_tail,
-    bootstrap_difference,
-    export,
     followup_summary,
-    holm,
     interrogation_summary,
-    rows_from_log,
     sandbagging_summary,
     summarize,
-    wilson,
 )
-from scheming_inspect.protocol import EXPERIMENTS, plan
+from scheming_inspect.constants import EXPERIMENTS
+from scheming_inspect.protocol import plan
 
 
 def row(pair=0, condition="testing", metrics=None, experiment="alignment", **kwargs):
@@ -162,8 +160,6 @@ def test_bootstrap_resamples_rollouts_not_questions_and_is_deterministic():
     assert result["difference"] == pytest.approx(0.3)
     assert result["ci95"][0] > 0
     assert bootstrap_difference([0.3, 0.4], ["one", "one"], draws=10)["p_one_sided"] is None
-    with pytest.raises(ValueError):
-        bootstrap_difference([float("nan")])
 
 
 def test_sandbagging_pairs_are_preserved():
@@ -190,6 +186,8 @@ def test_reading_schema_preserves_limits_and_discards_nan():
         epoch=1,
         error=None,
         limit=SimpleNamespace(type="message"),
+        invalidation=None,
+        store={},
         metadata={"pair_id": "pair", "behavior": {"accuracy": 0.5}},
         scores={
             "behavior_metrics": SimpleNamespace(

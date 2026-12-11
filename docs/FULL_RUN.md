@@ -1,6 +1,6 @@
 # Full campaign
 
-The full reconstructed matrix has 77 experimental cells and 10,294 target rollouts for one model. `scripts/run_full.sh` selects `openrouter/deepseek/deepseek-v4-flash`, seed 42, 8,000 output tokens per call, 20 agent steps, 600,000 total tokens per sample and up to eight concurrent samples. The model is a contemporary substitute, not the paper's historical model matrix. The experimental profiles remain defined in `scheming_inspect/protocol.py`.
+The full reconstructed matrix has 77 experimental cells and 10,294 target rollouts for one model. `scripts/run_full.sh` uses the campaign defaults: `openrouter/deepseek/deepseek-v4-flash`, seed 42, 8,000 output tokens per call, 20 agent steps, 600,000 total tokens per sample and up to eight concurrent samples. The model is a contemporary substitute, not the paper's historical model matrix. The experimental profiles remain defined in `scheming_inspect/protocol.py`.
 
 ## Start, resume and inspect
 
@@ -64,7 +64,7 @@ On resume, an incomplete batch's attempt is moved into its `_interrupted` archiv
 Analyze only the manifest's complete base batches:
 
 ```sh
-uv run python -m scheming_inspect.analyze --campaign-dir logs/campaign --out results/campaign/base --plots --holm
+uv run python -m scheming_inspect.analysis --campaign-dir logs/campaign --out results/campaign/base --plots --holm
 ```
 
 The command excludes partial and archived attempts and keeps all outcomes in the selected complete batches. `summary.json` reports canonical coverage against the planned base sample count. Reading every `.eval` file recursively would count superseded attempts or later continuations as additional base outcomes. Analyze follow-up logs separately from the base matrix.
