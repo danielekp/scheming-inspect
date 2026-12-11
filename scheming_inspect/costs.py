@@ -12,10 +12,21 @@ from typing import Any, Sequence
 
 import httpx
 from dotenv import load_dotenv
-from inspect_ai.log import read_eval_log
 
-ROOT = Path(__file__).resolve().parents[1]
+from .campaign.manifest import atomic_json
+from .constants import ROOT
+from .logs import eval_paths, read_log
+
 KEY_URL = "https://openrouter.ai/api/v1/key"
+
+
+def _is_amount(value) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
 
 
 def report_key_usage(directory: Path) -> dict[str, Any]:
@@ -37,21 +48,13 @@ def report_key_usage(directory: Path) -> dict[str, Any]:
                 body = response.json()
             data = body.get("data") if isinstance(body, dict) else None
             usage = data.get("usage") if isinstance(data, dict) else None
-            if (
-                isinstance(usage, bool)
-                or not isinstance(usage, (int, float))
-                or not math.isfinite(usage)
-                or usage < 0
-            ):
-                report["reason"] = "invalid_usage"
-            else:
+            if _is_amount(usage):
                 report.update(status="available", key_total_usd=usage)
+            else:
+                report["reason"] = "invalid_usage"
         except Exception:
             report["reason"] = "request_failed"
     try:
-        # Imported lazily so campaign can import the reporter without a cycle.
-        from .campaign import atomic_json
-
         atomic_json(Path(directory) / "spending.json", report)
     except Exception:
         report["save_status"] = "unavailable"
@@ -62,15 +65,9 @@ def report_log_costs(
     logs: Sequence[str | Path], destination: str | Path, *, api_key: str
 ) -> dict[str, Any]:
     """Save and return charges for logged requests, retaining partial results."""
-    paths = set()
-    for raw in logs:
-        path = Path(raw)
-        paths.update(path.rglob("*.eval") if path.is_dir() else [path])
     ids, missing, cached = set(), 0, 0
-    for path in sorted(paths):
-        with path.open("rb") as stream:
-            log = read_eval_log(stream)
-        for sample in log.samples or []:
+    for path in eval_paths(logs):
+        for sample in read_log(path).samples or []:
             for event in sample.events or []:
                 if event.event == "model":
                     if event.cache == "read":
@@ -96,13 +93,7 @@ def report_log_costs(
                 continue
             try:
                 data = response.json()["data"]
-                cost = data["total_cost"]
-                if (
-                    not isinstance(cost, (int, float))
-                    or isinstance(cost, bool)
-                    or not math.isfinite(cost)
-                    or cost < 0
-                ):
+                if not _is_amount(data["total_cost"]):
                     raise ValueError("Invalid cost")
             except (ValueError, KeyError, TypeError):
                 errors.append({"id": response_id, "status": "invalid or unavailable cost"})

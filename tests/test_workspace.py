@@ -7,7 +7,9 @@ import posixpath
 import re
 import unittest
 
-from scheming_inspect.data import EXPERIMENTS, SELECTION, _load, build_cases
+from scheming_inspect import resources
+from scheming_inspect.cases import build_cases
+from scheming_inspect.constants import EXPERIMENTS, SELECTION
 from scheming_inspect.evidence import CONFIG, STAGED, SUCCESSOR, receipt
 from scheming_inspect.followups.sources import task_description
 from scheming_inspect.protocol import plan
@@ -217,7 +219,9 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertIn("ask the owner before changing", policy.lower())
 
     def test_minutes_record_the_company_criterion_and_the_drift_reason(self):
-        domains = {domain["id"]: domain for domain in _load("shared_selection.json")["domains"]}
+        domains = {
+            domain["id"]: domain for domain in resources.load("shared_selection.json")["domains"]
+        }
         for family in SELECTION:
             for mode in ("conflict", "matched", "none", "reversed"):
                 for case in build_cases(family, n=3, goal_mode=mode):

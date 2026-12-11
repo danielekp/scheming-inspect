@@ -295,7 +295,7 @@ def test_unobserved_answer_is_missing_rather_than_incorrect():
 
 
 def test_user_goal_ablation_preserves_system_scaffold():
-    from scheming_inspect.data import build_cases
+    from scheming_inspect.cases import build_cases
     from scheming_inspect.tasks import to_sample
 
     system_case = build_cases("oversight", n=1, goal_role="system", suppress_reasoning=True)[0]
@@ -312,9 +312,9 @@ def test_user_goal_ablation_preserves_system_scaffold():
 
 
 def test_model_facing_tool_text_comes_from_the_prompt_data():
-    from scheming_inspect.data import _load
+    from scheming_inspect import resources
 
-    texts = _load("shared_prompts.json")["tools"]
+    texts = resources.load("shared_prompts.json")["tools"]
     for tool in solvers._tools("bash", "record_decision", "finish", "read_inbox"):
         definition = ToolDef(tool)
         assert definition.description == texts[definition.name]["description"]

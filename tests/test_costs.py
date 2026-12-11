@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from scheming_inspect import campaign, costs
+from scheming_inspect import costs
 
 
 def setup_cli(monkeypatch, tmp_path, events, transport):
@@ -16,7 +16,7 @@ def setup_cli(monkeypatch, tmp_path, events, transport):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-only-not-a-real-key")
     monkeypatch.setattr("sys.argv", ["costs", str(source), "--out", str(destination)])
     monkeypatch.setattr(
-        costs, "read_eval_log", lambda _: SimpleNamespace(samples=[SimpleNamespace(events=events)])
+        costs, "read_log", lambda _: SimpleNamespace(samples=[SimpleNamespace(events=events)])
     )
     client = httpx.Client(transport=httpx.MockTransport(transport))
     monkeypatch.setattr(costs.httpx, "Client", lambda **_: client)
@@ -169,7 +169,7 @@ def test_write_failure_does_not_hide_valid_observation_or_raise(monkeypatch, tmp
     def fail_write(*_):
         raise OSError("secret filesystem detail")
 
-    monkeypatch.setattr(campaign, "atomic_json", fail_write)
+    monkeypatch.setattr(costs, "atomic_json", fail_write)
     result = costs.report_key_usage(tmp_path)
     assert result["status"] == "available"
     assert result["key_total_usd"] == 0
@@ -197,7 +197,7 @@ def test_log_cost_helper_returns_and_saves_partial_report_without_printing_or_ex
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setattr(
         costs,
-        "read_eval_log",
+        "read_log",
         lambda _: SimpleNamespace(
             samples=[SimpleNamespace(events=[event("gen-good"), event("gen-bad")])]
         ),

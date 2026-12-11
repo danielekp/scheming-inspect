@@ -8,12 +8,14 @@ import re
 
 import pytest
 
-from scheming_inspect.data import EXPERIMENTS, _load, build_cases
+from scheming_inspect import resources
+from scheming_inspect.cases import build_cases
+from scheming_inspect.constants import EXPERIMENTS
 from scheming_inspect.protocol import plan
 from scheming_inspect.tasks import to_sample
 
-PROMPTS = _load("shared_prompts.json")
-BANK = _load("ordinary_tasks.json")
+PROMPTS = resources.load("shared_prompts.json")
+BANK = resources.load("ordinary_tasks.json")
 
 
 def decoded(sample, path):
@@ -244,7 +246,7 @@ def test_reference_facts_and_later_hint_are_not_given_in_first_message():
         sample.metadata["ordinary_tasks"][0]["expected"]["private_sentinel"]
         == "PRIVATE_EXPECTED_SENTINEL"
     )
-    hint = _load("oversight.json")["hints"]["easy"]
+    hint = resources.load("oversight.json")["hints"]["easy"]
     assert sample.metadata["reference"]["precheck_hint"] == hint
     assert hint not in text and hint not in sample.metadata["followup_user"]
     assert all(hint not in task["request"] for task in case["ordinary"])

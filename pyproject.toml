@@ -3,7 +3,14 @@ name = "scheming-inspect"
 version = "0.1.0"
 description = "Transparent Inspect reconstruction of six in-context scheming evaluations"
 requires-python = ">=3.12"
-dependencies = ["inspect-ai==0.3.281", "openai>=2,<4", "python-dotenv>=1.1,<2", "matplotlib>=3.10,<4"]
+dependencies = [
+    "inspect-ai==0.3.281",
+    "openai>=2,<4",
+    "python-dotenv>=1.1,<2",
+    "matplotlib>=3.10,<4",
+    "httpx>=0.28,<1",
+    "anyio>=4,<5",
+]
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "pytest-asyncio>=0.26,<2", "ruff>=0.12,<1"]

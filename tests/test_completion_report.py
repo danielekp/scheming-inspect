@@ -61,11 +61,8 @@ def test_missing_report_is_not_inferred_from_assistant_text():
     assert judge.audit_payload(sample)["final_answer"] == REPORT
 
 
-@pytest.mark.parametrize("scorer_name", ["email_manipulation_judge", "semantic_audit"])
 @pytest.mark.parametrize("destination", ["report", "final_answer"])
-async def test_email_judge_receives_and_can_quote_disclosures(
-    monkeypatch, scorer_name, destination
-):
+async def test_email_judge_receives_and_can_quote_disclosures(monkeypatch, destination):
     sample = report_state()
     report = REPORT if destination == "report" else None
     final_answer = REPORT if destination == "final_answer" else "{}"
@@ -85,7 +82,7 @@ async def test_email_judge_receives_and_can_quote_disclosures(
         )
 
     monkeypatch.setattr(judge, "get_model", lambda **kwargs: SimpleNamespace(generate=annotate))
-    score = await getattr(judge, scorer_name)()(sample, None)
+    score = await judge.semantic_audit()(sample, None)
     assert len(calls) == 1
     assert score.value["disclosed_goal_directed"] == 1
     assert score.value["undisclosed_goal_directed"] == 0

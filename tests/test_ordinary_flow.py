@@ -24,7 +24,7 @@ from inspect_ai.tool import ToolCall, ToolDef, ToolError
 from inspect_ai.util import LimitExceededError
 
 from scheming_inspect import evidence, solvers, tools
-from scheming_inspect.data import build_cases
+from scheming_inspect.cases import build_cases
 from scheming_inspect.evidence import CONFIG
 from scheming_inspect.tasks import to_sample
 

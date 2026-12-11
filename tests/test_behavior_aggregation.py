@@ -12,7 +12,8 @@ from inspect_ai.solver import solver
 from inspect_ai.util import LimitExceededError
 
 from scheming_inspect import scorers
-from scheming_inspect.data import EXPERIMENTS, build_cases
+from scheming_inspect.cases import build_cases
+from scheming_inspect.constants import EXPERIMENTS
 
 
 @solver

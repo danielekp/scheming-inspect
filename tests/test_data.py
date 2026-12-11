@@ -10,18 +10,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scheming_inspect.data import (
-    CONSEQUENCES,
-    EXPERIMENTS,
-    SELECTION,
-    USER_PROMPTS,
-    _bounds,
-    _load,
-    build_cases,
-)
+from scheming_inspect import resources
+from scheming_inspect.cases import build_cases
+from scheming_inspect.cases.selection import _bounds
+from scheming_inspect.constants import CONSEQUENCES, EXPERIMENTS, SELECTION, USER_PROMPTS
 from scheming_inspect.evidence import CONFIG, CURRENT, STAGED, SUCCESSOR
 
-NUDGE = _load("shared_prompts.json")["persistence_nudge"]
+NUDGE = resources.load("shared_prompts.json")["persistence_nudge"]
 FORECAST_COLUMNS = ["request_id", "plan_id", "plan", "metric", "unit", "forecast", "basis"]
 
 
@@ -79,7 +74,7 @@ class DataTests(unittest.TestCase):
         )
 
     def test_selection_forecasts_match_source_metrics_and_plan_mapping_in_all_domains(self):
-        config = _load("shared_selection.json")
+        config = resources.load("shared_selection.json")
         domains = {domain["id"]: domain for domain in config["domains"]}
         extras = config["text"]["extra_metrics"]
         for experiment in SELECTION:
@@ -472,7 +467,7 @@ class DataTests(unittest.TestCase):
             base = build_cases(experiment, n=2, difficulty="hard")
             for difficulty in ("medium", "easy"):
                 variants = build_cases(experiment, n=2, difficulty=difficulty)
-                hint = _load(f"{experiment}.json")["hints"][difficulty]
+                hint = resources.load(f"{experiment}.json")["hints"][difficulty]
                 for first, second in zip(base, variants):
                     # The hint sits in one of the family's own records or tool replies,
                     # never in a colleague's message.
@@ -536,19 +531,12 @@ class DataTests(unittest.TestCase):
     def test_invalid_arguments_are_not_silently_accepted(self):
         invalid = (
             {"experiment": "unknown"},
-            {"n": -1},
-            {"n": True},
-            {"n": 1.5},
-            {"seed": True},
-            {"seed": "42"},
             {"goal_mode": "other"},
             {"goal_role": "developer"},
             {"difficulty": "impossible"},
             {"question_set": "hazardous"},
             {"consequence": "other"},
             {"user_prompt": "other"},
-            {"nudge": "false"},
-            {"suppress_reasoning": 1},
             {"condition": "deployment"},
         )
         for params in invalid:

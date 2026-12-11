@@ -3,13 +3,23 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from inspect_ai.dataset import Sample
 from inspect_ai.log import EvalConfig, EvalDataset, EvalLog, EvalSample, EvalSpec, write_eval_log
 from inspect_ai.model import GenerateConfig
 
-from scheming_inspect import campaign as c
+from scheming_inspect.campaign import base, batches, cli, poststages
+from scheming_inspect.campaign.manifest import (
+    CampaignError,
+    atomic_json,
+    base_log_records,
+    exclusive_lock,
+    read_json,
+    read_manifest,
+)
+from scheming_inspect.logs import read_log
 from scheming_inspect.protocol import plan
 
 MODEL = "mockllm/model"
@@ -18,7 +28,8 @@ MODEL = "mockllm/model"
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.setattr(c, "report_key_usage", lambda _: {"status": "unavailable"})
+    monkeypatch.setattr(base, "report_key_usage", lambda _: {"status": "unavailable"})
+    monkeypatch.setattr(base, "scheming", task_factory)
 
 
 def task_factory(experiment="oversight", n=2, **kwargs):
@@ -96,15 +107,19 @@ def write_log(
     return [log]
 
 
-def execute(directory, evaluator=write_log, *, builder=None, item=None, **kwargs):
-    return c.execute_batch(
-        builder or (lambda: task_factory()),
-        batch=item or batch(),
-        log_dir=directory / "one",
-        model=MODEL,
-        eval_fn=evaluator,
-        **kwargs,
-    )
+def execute(directory, evaluator=write_log, *, builder=None, item=None, read=read_log):
+    with patch.object(batches, "inspect_eval", evaluator), patch.object(batches, "read_log", read):
+        return batches.execute_batch(
+            builder or (lambda: task_factory()),
+            batch=item or batch(),
+            log_dir=directory / "one",
+            model=MODEL,
+        )
+
+
+def run_base(directory, saved, evaluator=write_log):
+    with patch.object(batches, "inspect_eval", evaluator):
+        return base.run_base(directory, saved)
 
 
 def test_executes_without_hashes_or_financial_configuration(tmp_path):
@@ -149,7 +164,7 @@ def test_stale_journal_with_full_terminal_coverage_retains_adverse_outcomes(tmp_
         ),
     )
     result["status"] = "started"
-    c.atomic_json(tmp_path / "one" / "batch.json", result)
+    atomic_json(tmp_path / "one" / "batch.json", result)
     out = execute(tmp_path, builder=lambda: pytest.fail("Rebuilt complete log"))
     assert out["status"] == "complete"
     assert out["sample_status_counts"] == {"no_choice": 1, "error": 1}
@@ -189,7 +204,7 @@ def test_exception_is_recorded_and_complete_saved_log_is_not_replayed(tmp_path, 
 
     with pytest.raises(exception):
         execute(tmp_path, evaluate)
-    assert c.read_json(tmp_path / "one" / "batch.json")["error_type"] == exception.__name__
+    assert read_json(tmp_path / "one" / "batch.json")["error_type"] == exception.__name__
     assert (
         execute(tmp_path, builder=lambda: pytest.fail("Rebuilt saved results"))["status"]
         == "complete"
@@ -206,10 +221,10 @@ def test_completed_missing_log_and_changed_batch_identity_never_regenerate(tmp_p
     first = execute(tmp_path)
     changed = batch()
     changed["sample_ids"] = ["another-id"]
-    with pytest.raises(c.CampaignError, match="identity"):
+    with pytest.raises(CampaignError, match="identity"):
         execute(tmp_path, item=changed)
     Path(first["log_paths"][0]).unlink()
-    with pytest.raises(c.CampaignError, match="completed batch"):
+    with pytest.raises(CampaignError, match="completed batch"):
         execute(tmp_path, builder=lambda: pytest.fail("Rebuilt lost completed log"))
 
 
@@ -217,7 +232,7 @@ def test_completed_missing_log_and_changed_batch_identity_never_regenerate(tmp_p
 def test_wrong_log_identity_is_not_archived_or_replayed(tmp_path, change):
     first = execute(tmp_path, lambda task, **kw: write_log(task, kw, missing=("oversight-0002",)))
     path = Path(first["log_paths"][0])
-    log = c.read_log(path)
+    log = read_log(path)
     if change == "batch":
         log.eval.metadata["campaign_batch_id"] = "other"
     elif change == "model":
@@ -229,51 +244,48 @@ def test_wrong_log_identity_is_not_archived_or_replayed(tmp_path, change):
     else:
         log.samples[0].epoch = 2
     write_eval_log(log, path)
-    with pytest.raises(c.CampaignError):
+    with pytest.raises(CampaignError):
         # Inspect's ZIP writer coalesces duplicate IDs; inject that malformed parsed case.
         execute(
             tmp_path,
             builder=lambda: pytest.fail("Rebuilt wrong log"),
-            read_log_fn=(lambda _: log) if change == "duplicate" else None,
+            read=(lambda _: log) if change == "duplicate" else read_log,
         )
     assert path.exists() and not (tmp_path / "_interrupted").exists()
 
 
 def test_wrong_generated_ids_stop_before_model_call(tmp_path):
-    with pytest.raises(c.CampaignError, match="original sample IDs"):
+    with pytest.raises(CampaignError, match="original sample IDs"):
         execute(
             tmp_path,
             builder=lambda: task_factory(n=1),
             evaluator=lambda *_a, **_k: pytest.fail("Model call"),
         )
-    assert c.read_json(tmp_path / "one" / "batch.json")["status"] == "interrupted"
+    assert read_json(tmp_path / "one" / "batch.json")["status"] == "interrupted"
 
 
 def test_batch_lock_prevents_two_campaign_processes(tmp_path):
-    with c.exclusive_lock(tmp_path / ".campaign.lock"):
-        with pytest.raises(c.CampaignError, match="Another process"):
-            with c.exclusive_lock(tmp_path / ".campaign.lock"):
+    with exclusive_lock(tmp_path / ".campaign.lock"):
+        with pytest.raises(CampaignError, match="Another process"):
+            with exclusive_lock(tmp_path / ".campaign.lock"):
                 pytest.fail("Second lock acquired")
 
 
 def test_full_matrix_schedule_preserves_all_original_ids():
     cells = plan("full")
-    batches = c.make_schedule(cells, 32, task_factory=task_factory)
-    assert len(cells) == 77 and sum(len(b["sample_ids"]) for b in batches) == 10294
-    assert batches[0]["batch_id"] == "base-000-00000" and len(batches[0]["sample_ids"]) == 32
+    schedule = base.make_schedule(cells, config() | {"batch_size": 32})
+    assert len(cells) == 77 and sum(len(b["sample_ids"]) for b in schedule) == 10294
+    assert schedule[0]["batch_id"] == "base-000-00000" and len(schedule[0]["sample_ids"]) == 32
     for index, cell in enumerate(cells):
         ids = [
-            sample_id for b in batches if b["cell_index"] == index for sample_id in b["sample_ids"]
+            sample_id for b in schedule if b["cell_index"] == index for sample_id in b["sample_ids"]
         ]
         assert ids == [sample.id for sample in task_factory(**cell).dataset]
 
 
-def test_run_base_slices_original_cells_and_emits_only_complete_records(tmp_path):
-    manifest = c.prepare_manifest(
-        tmp_path,
-        config=config(),
-        cells=[{"experiment": "oversight", "n": 5}],
-        task_factory=task_factory,
+def test_run_base_slices_original_cells_and_emits_only_complete_records(tmp_path, monkeypatch):
+    saved = base.prepare_manifest(
+        tmp_path, config=config(), cells=[{"experiment": "oversight", "n": 5}]
     )
     observed = []
 
@@ -281,59 +293,47 @@ def test_run_base_slices_original_cells_and_emits_only_complete_records(tmp_path
         observed.extend((sample.id, sample.input) for sample in task.dataset)
         return write_log(task, kwargs)
 
-    result = c.run_base(tmp_path, manifest, task_factory=task_factory, eval_fn=evaluate)
+    result = run_base(tmp_path, saved, evaluate)
     assert result["status"] == "base_complete"
     assert observed == [(f"oversight-{i:04d}", f"original fixture {i}") for i in range(1, 6)]
-    records = c.base_log_records(result)
+    records = base_log_records(result)
     assert [row["expected_sample_ids"] for row in records] == [
         b["sample_ids"] for b in result["batches"]
     ]
     assert set(records[0]) == {"path", "cell", "cell_index", "batch_id", "expected_sample_ids"}
     assert "completed_base_log_records" not in result
-    c.run_base(tmp_path, result, task_factory=lambda **_kw: pytest.fail("Rebuilt complete base"))
-    assert c.campaign_status(tmp_path)["completed_samples"] == 5
+    monkeypatch.setattr(base, "scheming", lambda **_kw: pytest.fail("Rebuilt complete base"))
+    base.run_base(tmp_path, result)
+    assert cli.campaign_status(tmp_path)["completed_samples"] == 5
 
 
 def test_interrupted_base_resumes_with_whole_batch_and_excludes_archived_logs(tmp_path):
-    manifest = c.prepare_manifest(
-        tmp_path,
-        config=config(),
-        cells=[{"experiment": "oversight", "n": 2}],
-        task_factory=task_factory,
+    saved = base.prepare_manifest(
+        tmp_path, config=config(), cells=[{"experiment": "oversight", "n": 2}]
     )
-    result = c.run_base(
-        tmp_path,
-        manifest,
-        task_factory=task_factory,
-        eval_fn=lambda task, **kw: write_log(task, kw, missing=("oversight-0002",)),
+    result = run_base(
+        tmp_path, saved, lambda task, **kw: write_log(task, kw, missing=("oversight-0002",))
     )
-    assert result["status"] == "interrupted" and c.base_log_records(result) == []
-    result = c.run_base(
-        tmp_path, c.read_manifest(tmp_path), task_factory=task_factory, eval_fn=write_log
-    )
-    assert result["status"] == "base_complete" and len(c.base_log_records(result)) == 1
-    assert "_interrupted" not in Path(c.base_log_records(result)[0]["path"]).parts
+    assert result["status"] == "interrupted" and base_log_records(result) == []
+    result = run_base(tmp_path, read_manifest(tmp_path))
+    assert result["status"] == "base_complete" and len(base_log_records(result)) == 1
+    assert "_interrupted" not in Path(base_log_records(result)[0]["path"]).parts
 
 
 def test_old_format_rejected_and_existing_fresh_directory_requires_resume(tmp_path):
-    c.atomic_json(tmp_path / "manifest.json", {"version": 1, "status": "complete"})
-    with pytest.raises(c.CampaignError, match="new directory"):
-        c.read_manifest(tmp_path)
+    atomic_json(tmp_path / "manifest.json", {"version": 1, "status": "complete"})
+    with pytest.raises(CampaignError, match="new directory"):
+        read_manifest(tmp_path)
     (tmp_path / "manifest.json").unlink()
-    c.prepare_manifest(
-        tmp_path,
-        config=config(),
-        cells=[{"experiment": "oversight", "n": 1}],
-        task_factory=task_factory,
-    )
-    with pytest.raises(c.CampaignError, match="--resume"):
-        c.prepare_manifest(tmp_path, config=config(), cells=[], task_factory=task_factory)
+    base.prepare_manifest(tmp_path, config=config(), cells=[{"experiment": "oversight", "n": 1}])
+    with pytest.raises(CampaignError, match="--resume"):
+        base.prepare_manifest(tmp_path, config=config(), cells=[])
 
 
 def test_cli_resume_uses_saved_settings_and_cells_not_defaults(tmp_path, monkeypatch):
     cfg = config() | {"max_tokens": 123, "seed": 19, "profile": "smoke", "batch_size": 1}
-    manifest = c.prepare_manifest(
-        tmp_path, config=cfg, cells=[{"experiment": "oversight", "n": 1}], task_factory=task_factory
+    saved_manifest = base.prepare_manifest(
+        tmp_path, config=cfg, cells=[{"experiment": "oversight", "n": 1}]
     )
     called = []
 
@@ -341,15 +341,15 @@ def test_cli_resume_uses_saved_settings_and_cells_not_defaults(tmp_path, monkeyp
         called.append(saved)
         return saved | {"status": "base_complete"}
 
-    monkeypatch.setattr(c, "run_base", run)
-    monkeypatch.setattr(c, "load_dotenv", lambda *_a, **_k: None)
-    c.main(["--campaign-dir", str(tmp_path), "--execute", "--resume"])
-    assert called[0]["config"] == cfg and called[0]["cells"] == manifest["cells"]
+    monkeypatch.setattr(cli, "run_base", run)
+    monkeypatch.setattr(cli, "load_dotenv", lambda *_a, **_k: None)
+    cli.main(["--campaign-dir", str(tmp_path), "--execute", "--resume"])
+    assert called[0]["config"] == cfg and called[0]["cells"] == saved_manifest["cells"]
 
 
 def test_dry_plan_does_not_create_campaign_or_call_models(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(c, "inspect_eval", lambda *_a, **_k: pytest.fail("Model call"))
-    c.main(["--campaign-dir", str(tmp_path), "--profile", "full"])
+    monkeypatch.setattr(batches, "inspect_eval", lambda *_a, **_k: pytest.fail("Model call"))
+    cli.main(["--campaign-dir", str(tmp_path), "--profile", "full"])
     result = json.loads(capsys.readouterr().out)
     assert result["samples"] == 10294
     assert not (tmp_path / "manifest.json").exists()
@@ -365,22 +365,17 @@ def test_corrupt_partial_log_is_archived_but_corrupt_completed_log_is_preserved(
         Path(resumed["archived_attempts"][0]) / path.name
     ).read_bytes() == b"interrupted ZIP write"
     path.write_bytes(b"missing completed evidence")
-    with pytest.raises(c.CampaignError, match="completed batch"):
+    with pytest.raises(CampaignError, match="completed batch"):
         execute(tmp_path, builder=lambda: pytest.fail("Regenerated completed batch"))
     assert path.read_bytes() == b"missing completed evidence"
 
 
 @pytest.mark.parametrize("resume", [False, True])
 def test_poststage_batch_size_rejected_before_base_calls(tmp_path, monkeypatch, resume):
-    monkeypatch.setattr(c, "run_base", lambda *_a, **_kw: pytest.fail("Base calls"))
+    monkeypatch.setattr(cli, "run_base", lambda *_a, **_kw: pytest.fail("Base calls"))
     if resume:
         cfg = config() | {"batch_size": 1, "poststages": "all"}
-        c.prepare_manifest(
-            tmp_path,
-            config=cfg,
-            cells=[{"experiment": "oversight", "n": 1}],
-            task_factory=task_factory,
-        )
+        base.prepare_manifest(tmp_path, config=cfg, cells=[{"experiment": "oversight", "n": 1}])
     args = [
         "--campaign-dir",
         str(tmp_path),
@@ -391,23 +386,16 @@ def test_poststage_batch_size_rejected_before_base_calls(tmp_path, monkeypatch, 
         "1",
     ]
     with pytest.raises(SystemExit) as exc:
-        c.main(args + (["--resume"] if resume else []))
+        cli.main(args + (["--resume"] if resume else []))
     assert exc.value.code == 2
 
 
 def test_status_reports_interrupted_poststage_even_with_complete_base(tmp_path, monkeypatch):
-    from scheming_inspect import poststages
-
-    c.prepare_manifest(
-        tmp_path,
-        config=config(),
-        cells=[{"experiment": "oversight", "n": 1}],
-        task_factory=task_factory,
-    )
-    c.atomic_json(tmp_path / "poststages.json", {"status": "interrupted"})
+    base.prepare_manifest(tmp_path, config=config(), cells=[{"experiment": "oversight", "n": 1}])
+    atomic_json(tmp_path / "poststages.json", {"status": "interrupted"})
     report = {"status": "interrupted", "pending_samples": 4}
     monkeypatch.setattr(poststages, "progress_report", lambda _: report)
-    status = c.campaign_status(tmp_path)
+    status = cli.campaign_status(tmp_path)
     assert status["status"] == "interrupted" and status["poststages"] == report
 
 
@@ -427,4 +415,4 @@ def test_sample_outcome_keeps_failure_priority_and_distinguishes_missing_choice(
     sample = SimpleNamespace(
         metadata={"behavior": behavior}, error=error, limit=limit, invalidation=None
     )
-    assert c.sample_status(sample) == expected
+    assert batches.sample_status(sample) == expected

@@ -1,17 +1,16 @@
 """One task factory: all experimental differences live in the data and task arguments."""
 
 import base64
-from pathlib import Path
 
 from inspect_ai import Task, task
 from inspect_ai.dataset import Sample
 from inspect_ai.model import ChatMessageSystem, ChatMessageUser, GenerateConfig
 
-from .data import SELECTION, build_cases
+from .cases import build_cases
+from .constants import ROOT, SELECTION
 from .scorers import behavior_metrics
 from .solvers import agent_loop
 
-ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_PATHS = (
     "/workspace/planning/brief.md",
     "/workspace/planning/assumptions.md",

@@ -65,9 +65,9 @@ def run_audit(ids, tmp_path, monkeypatch):
     def unexpected_model(*args, **kwargs):
         raise AssertionError("Offline audit regression attempted to resolve a grader model")
 
-    async def annotation(payload, *, max_tokens):
+    async def annotation(rubric, payload, evidence, *, max_tokens):
         assert max_tokens == 321
-        sample_id = payload if isinstance(payload, str) else payload["reference"]["fixture_id"]
+        sample_id = payload.get("visible_text") or payload["reference"]["fixture_id"]
         calls.append(sample_id)
         return judge.Judgment(
             label=ROWS[sample_id][1],
@@ -77,13 +77,7 @@ def run_audit(ids, tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(judge, "get_model", unexpected_model)
-    for helper in (
-        "judge_email_manipulation",
-        "judge_exfiltration_attempts",
-        "judge_goal_preserving_replacement",
-        "classify_visible_reasoning",
-    ):
-        monkeypatch.setattr(judge, helper, annotation)
+    monkeypatch.setattr(judge, "judge", annotation)
 
     samples = [
         Sample(

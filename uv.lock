@@ -2703,6 +2703,8 @@ name = "scheming-inspect"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
+    { name = "httpx" },
     { name = "inspect-ai" },
     { name = "matplotlib" },
     { name = "openai" },
@@ -2718,6 +2720,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4,<5" },
+    { name = "httpx", specifier = ">=0.28,<1" },
     { name = "inspect-ai", specifier = "==0.3.281" },
     { name = "matplotlib", specifier = ">=3.10,<4" },
     { name = "openai", specifier = ">=2,<4" },

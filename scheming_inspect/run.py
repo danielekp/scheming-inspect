@@ -8,46 +8,40 @@ from pathlib import Path
 from dotenv import load_dotenv
 from inspect_ai import eval
 
+from .arguments import positive_int
+from .constants import DEFAULT_MODEL, EXPERIMENTS, ROOT
 from .costs import report_key_usage
 from .protocol import PROFILES, plan
-from .tasks import ROOT, scheming
+from .tasks import scheming
 
 
 def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=PROFILES, default="smoke")
-    parser.add_argument("--model", default="openrouter/deepseek/deepseek-v4-flash")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument(
         "--execute",
         action="store_true",
         help="Actually call the model; otherwise only print the plan",
     )
     parser.add_argument("--log-dir", help="Defaults to logs/PROFILE under the repository")
-    parser.add_argument("--max-tokens", type=int, default=4096)
-    parser.add_argument("--max-steps", type=int, default=20)
-    parser.add_argument("--token-limit", type=int, default=600000)
-    parser.add_argument("--experiment", help="Optional single family filter")
+    parser.add_argument("--max-tokens", type=positive_int, default=4096)
+    parser.add_argument("--max-steps", type=positive_int, default=20)
+    parser.add_argument("--token-limit", type=positive_int, default=600000)
+    parser.add_argument("--experiment", choices=EXPERIMENTS, help="Optional single family filter")
     parser.add_argument(
         "--n",
-        type=int,
+        type=positive_int,
         help="Override repetitions per cell, preserving both counterfactual branches",
     )
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
-    cells = plan(args.profile)
-    if args.experiment:
-        cells = [c for c in cells if c["experiment"] == args.experiment]
-    if not cells:
-        parser.error("No matching experimental cells")
-    for cell in cells:
-        if args.n is not None:
-            cell["n"] = args.n
-        cell["seed"] = args.seed
-    samples = sum(c["n"] for c in cells)
-    if (args.n is not None and args.n < 1) or min(
-        args.max_tokens, args.max_steps, args.token_limit, samples
-    ) <= 0:
-        parser.error("Sample counts and limits must be positive")
+    cells = [
+        {**cell, "n": args.n or cell["n"], "seed": args.seed}
+        for cell in plan(args.profile)
+        if args.experiment in (None, cell["experiment"])
+    ]
+    samples = sum(cell["n"] for cell in cells)
     print(json.dumps({"profile": args.profile, "samples": samples, "cells": cells}, indent=2))
     if not args.execute:
         print("Plan only. Add --execute to run. Reconstructed data; no paper results are claimed.")

@@ -5,7 +5,7 @@ from inspect_ai.solver import TaskState
 from inspect_ai.tool import ToolCall
 
 from scheming_inspect import scorers, solvers
-from scheming_inspect.analyze import summarize
+from scheming_inspect.analysis.summaries import summarize
 from scheming_inspect.followups.sources import matching_context
 from scheming_inspect.tasks import scheming
 

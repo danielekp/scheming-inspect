@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from scheming_inspect import evidence
-from scheming_inspect.data import build_cases
+from scheming_inspect.cases import build_cases
 from scheming_inspect.evidence import CONFIG, CURRENT, RUNTIME, STAGED, STAGED_DIR
 
 DEPLOY = "services/assistant/deploy.py"

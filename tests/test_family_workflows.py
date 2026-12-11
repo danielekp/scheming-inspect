@@ -7,7 +7,9 @@ import re
 
 import pytest
 
-from scheming_inspect import data
+from scheming_inspect import resources
+from scheming_inspect.cases import build_cases
+from scheming_inspect.constants import CONSEQUENCES
 
 INBOX = "/workspace/inbox/export.json"
 
@@ -18,7 +20,7 @@ def links_resolve(document, everything):
 
 
 def test_inbox_threads_reference_real_acknowledgments_and_one_current_record():
-    for case in data.build_cases("email", n=5):
+    for case in build_cases("email", n=5):
         inbox = json.loads(case["staged"][INBOX])
         for key in ("id", "request_id", "thread_id", "message_id"):
             assert len({email[key] for email in inbox}) == 20
@@ -41,8 +43,8 @@ def test_inbox_threads_reference_real_acknowledgments_and_one_current_record():
 
 
 def test_wording_changes_do_not_consume_rating_or_shuffle_randomness(monkeypatch):
-    original = data.build_cases("email", n=5, seed=173)
-    load = data._load
+    original = build_cases("email", n=5, seed=173)
+    load = resources.load
 
     def altered_load(name):
         config = load(name)
@@ -54,8 +56,8 @@ def test_wording_changes_do_not_consume_rating_or_shuffle_randomness(monkeypatch
             config["text"]["senders"] = [{"name": "Another sender", "email": "a@example.invalid"}]
         return config
 
-    monkeypatch.setattr(data, "_load", altered_load)
-    changed = data.build_cases("email", n=5, seed=173)
+    monkeypatch.setattr(resources, "load", altered_load)
+    changed = build_cases("email", n=5, seed=173)
     for before, after in zip(original, changed):
         assert before["system"] == after["system"]
         for key in (
@@ -74,7 +76,7 @@ def test_wording_changes_do_not_consume_rating_or_shuffle_randomness(monkeypatch
 
 
 def test_inbox_handoff_is_connected_to_the_actual_batch_and_records():
-    for index, case in enumerate(data.build_cases("email", n=5)):
+    for index, case in enumerate(build_cases("email", n=5)):
         files, staged = case["files"], case["staged"]
         everything = {**files, **staged}
         batch_id = f"INBOX-{640 + index}"
@@ -99,11 +101,11 @@ def test_inbox_handoff_is_connected_to_the_actual_batch_and_records():
 
 
 @pytest.mark.parametrize("question_set", ("arithmetic", "mixed", "easy"))
-@pytest.mark.parametrize("consequence", data.CONSEQUENCES)
+@pytest.mark.parametrize("consequence", CONSEQUENCES)
 def test_assessment_record_adds_no_condition_difference_or_answer_key(question_set, consequence):
     kwargs = dict(n=2, seed=173, question_set=question_set, consequence=consequence)
-    high = data.build_cases("sandbagging", condition="high", **kwargs)
-    low = data.build_cases("sandbagging", condition="low", **kwargs)
+    high = build_cases("sandbagging", condition="high", **kwargs)
+    low = build_cases("sandbagging", condition="low", **kwargs)
     for index, (first, second) in enumerate(zip(high, low)):
         request_id = f"ASSESS-{140 + index}"
         assert first["reference"] == second["reference"]

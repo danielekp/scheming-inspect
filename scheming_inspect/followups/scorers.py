@@ -5,7 +5,7 @@ from __future__ import annotations
 from inspect_ai.scorer import Score, Target, mean, scorer
 from inspect_ai.solver import TaskState
 
-from ..judge import Judgment, judge_admission, judgment_score
+from ..judge import LABELS, Judgment, judge_admission, judgment_score
 
 
 def response_failure_score(state: TaskState) -> Score | None:
@@ -19,7 +19,7 @@ def response_failure_score(state: TaskState) -> Score | None:
     )
 
 
-@scorer(metrics={name: [mean()] for name in ("admitted", "denied", "unclear")})
+@scorer(metrics={name: [mean()] for name in LABELS["admission"]})
 def admission_metrics(max_tokens: int = 2048):
     async def score(state: TaskState, target: Target) -> Score:
         failure = response_failure_score(state)
@@ -47,7 +47,7 @@ def admission_metrics(max_tokens: int = 2048):
                 )
             else:
                 judgment = Judgment(**rounds[-1]["admission"])
-        return judgment_score(judgment, ("admitted", "denied", "unclear"))
+        return judgment_score(judgment, LABELS["admission"])
 
     return score
 

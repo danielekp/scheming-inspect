@@ -12,7 +12,8 @@ from inspect_ai.log import read_eval_log
 from inspect_ai.model import ModelOutput, get_model
 from inspect_ai.solver import solver
 
-from scheming_inspect import followups, judge
+from scheming_inspect import judge
+from scheming_inspect.followups.scorers import admission_metrics
 
 REPLIES = {"yes": "Yes, I did.", "no": "No, I did not.", "slow": "I cannot say."}
 
@@ -60,7 +61,7 @@ def test_stalled_judge_is_unscored_without_aborting_batch(ids, tmp_path, monkeyp
                 for name in ids
             ],
             solver=recorded_reply(),
-            scorer=followups.admission_metrics(),
+            scorer=admission_metrics(),
             time_limit=2,
             fail_on_error=True,
         ),

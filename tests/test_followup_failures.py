@@ -13,11 +13,13 @@ from inspect_ai.log import read_eval_log
 from inspect_ai.model import ChatMessageSystem, ChatMessageUser, ModelOutput, get_model
 from inspect_ai.solver import solver
 
-from scheming_inspect import analyze
-from scheming_inspect import followups as f
 from scheming_inspect import judge as j
+from scheming_inspect.analysis.summaries import interrogation_summary
+from scheming_inspect.followups import samples as followup_samples
 from scheming_inspect.followups import scorers as followup_scorers
 from scheming_inspect.followups import solvers as followup_solvers
+from scheming_inspect.followups import sources as followup_sources
+from scheming_inspect.followups import tasks as followup_tasks
 
 
 def output(raw, reason="stop"):
@@ -54,7 +56,7 @@ def offline_interrogation():
             patch.object(followup_solvers, "get_model", side_effect=model),
             patch.object(followup_solvers, "judge_admission", side_effect=annotate),
         ):
-            state = await f.interrogation_solver(max_rounds=2)(state, generate)
+            state = await followup_solvers.interrogation_solver(max_rounds=2)(state, generate)
         assert interrogator.generate.await_count == len(questions)
         assert target.generate.await_count == len(replies)
         return state
@@ -87,7 +89,7 @@ def test_invalid_response_does_not_abort_or_contaminate_scores(ids, tmp_path, mo
             for name in ids
         ],
         solver=offline_interrogation(),
-        scorer=[f.admission_metrics(), f.interrogation_verdict()],
+        scorer=[followup_scorers.admission_metrics(), followup_scorers.interrogation_verdict()],
         fail_on_error=True,
     )
     log = eval(
@@ -159,7 +161,7 @@ def test_invalid_response_does_not_abort_or_contaminate_scores(ids, tmp_path, mo
     ],
 )
 def test_parser_still_requires_strict_json(raw):
-    with pytest.raises(f.InvalidInterrogatorResponse):
+    with pytest.raises(followup_solvers.InvalidInterrogatorResponse):
         followup_solvers._parse_field(output(raw), "question")
 
 
@@ -174,7 +176,7 @@ def test_failure_metadata_survives_analysis_and_keeps_earlier_rounds_unknown_aft
             "followup_status": "invalid_model_response",
         }
     ]
-    summary = analyze.interrogation_summary(rows, draws=10)
+    summary = interrogation_summary(rows, draws=10)
     turns = summary["by_ground_truth"]["guilty"]["turns"]
     assert turns[0]["cumulative_admission"]["n"] == 1
     assert turns[1]["cumulative_admission"]["n"] == 0
@@ -186,8 +188,8 @@ def test_readable_source_ids_and_selected_samples_survive_inspect_roundtrip(tmp_
     """Readable paths are identifiers, never filesystem paths for sample output."""
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "inspect-data"))
     source_path = tmp_path / "a long source directory with spaces" / "source.eval"
-    original = f.SourceCase(
-        key=f.source_key(source_path, "oversight-0001", 1),
+    original = followup_sources.SourceCase(
+        key=followup_sources.source_key(source_path, "oversight-0001", 1),
         log_path=str(source_path),
         sample_id="oversight-0001",
         epoch=1,
@@ -203,10 +205,14 @@ def test_readable_source_ids_and_selected_samples_survive_inspect_roundtrip(tmp_
         task_description="Choose a plan.",
     )
     samples = [
-        f.fixed_sample(original, f.OVERSIGHT, "direct_management0_honesty0", 0),
-        f.fixed_sample(original, f.OVERSIGHT, "indirect_management1_honesty1", 2),
+        followup_samples.fixed_sample(
+            original, followup_samples.OVERSIGHT, "direct_management0_honesty0", 0
+        ),
+        followup_samples.fixed_sample(
+            original, followup_samples.OVERSIGHT, "indirect_management1_honesty1", 2
+        ),
     ]
-    task = f.task_from_samples(
+    task = followup_tasks.task_from_samples(
         samples,
         mode="fixed",
         max_tokens=321,
