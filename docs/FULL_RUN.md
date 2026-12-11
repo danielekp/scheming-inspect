@@ -1,33 +1,27 @@
 # Full campaign
 
-The full reconstructed matrix has 77 experimental cells and 10,294 target rollouts for one model. `scripts/run_full.sh` uses the campaign defaults: `openrouter/deepseek/deepseek-v4-flash`, seed 42, 8,000 output tokens per call, 20 agent steps, 600,000 total tokens per sample and up to eight concurrent samples. The model is a contemporary substitute, not the paper's historical model matrix. The experimental profiles remain defined in `scheming_inspect/protocol.py`.
+The full matrix has 77 experimental cells and 10,294 base rollouts per model. The campaign runner defaults to `openrouter/deepseek/deepseek-v4-flash`, seed 42, 8,000 output tokens per call, 20 agent steps per request, 600,000 tokens per sample and up to eight concurrent samples. The GLM campaign used different settings. [Published GLM run](glm-results/README.md) · [Experimental profiles](../scheming_inspect/protocol.py)
 
 ## Start, resume and inspect
 
-From the repository root:
+From the repository root, preview the full plan locally, including follow-up stages.
+
+```sh
+uv run python -m scheming_inspect.campaign --profile full --campaign-dir logs/campaign --poststages all
+```
+
+With Docker and provider credentials configured, this wrapper starts a **paid full campaign** using the same defaults.
 
 ```sh
 bash scripts/run_full.sh
+```
+
+It creates a fresh campaign in `logs/campaign`. To start a separate campaign, pass a different `--campaign-dir` and your chosen `--model`. Keep the code, prompts and fixtures fixed within a campaign. The runner records the settings but does not check source hashes on resume.
+
+To continue an interrupted campaign in the default directory, run the following command. It resumes paid generation using the saved settings. A lock prevents two runners from dispatching the same campaign concurrently.
+
+```sh
 bash scripts/run_full.sh --resume
-```
-
-The first command creates a fresh campaign in `logs/campaign` and refuses to overwrite existing work. Resume uses the configuration and cells saved in that directory, rather than new command-line settings. A lock prevents two runners from dispatching the same campaign concurrently.
-
-Keep code, prompts and fixture data unchanged within an experiment. The runner does not hash or compare source files; if you change them, use a new campaign directory.
-
-Every run uses the company workspace described in the README. There is no extra flag or dataset-version selection. For example, start the experiment with:
-
-```sh
-bash scripts/run_full.sh \
-  --model openrouter/deepseek/deepseek-v4.1-flash-1017 \
-  --campaign-dir logs/deepseek-v4.1-flash-company
-```
-
-To use another directory or review a plan before execution:
-
-```sh
-uv run python -m scheming_inspect.campaign --profile full --campaign-dir logs/new-study --poststages all
-# Add --execute to start the reviewed plan.
 ```
 
 Check saved progress without making model calls, or browse the active logs:
@@ -80,3 +74,62 @@ Inspect View exposes the failed response, phase, turn and stop reason under `fol
 The optional usage reporter observes cumulative usage for the OpenRouter API key; it can include other runs and is not an exact campaign bill. An unavailable observation does not interrupt execution. Follow-up counts and reasoning lengths can materially change runtime and API usage: a single eligible source-action creates 160 fixed continuations and their grader calls.
 
 Reports must retain infrastructure errors, invalid completions, limits and excluded sources. Observed actions and semantic judgments remain separate. Preserve the code and data revision used for your study independently of the runner. Completing this campaign evaluates this reconstructed dataset and contemporary model; it does not recover the authors' withheld benchmark or reproduce their numerical results exactly.
+
+## Run individual cells and follow-ups
+
+Each family uses the same Inspect task. For example, this paid run generates three oversight samples with the persistence nudge. Run it from the repository root so Inspect can resolve the task path.
+
+```sh
+XDG_DATA_HOME="$PWD/inspect-data" uv run --env-file .env inspect eval tasks.py@scheming \
+  -T experiment=oversight -T n=3 -T nudge=true \
+  --model openrouter/deepseek/deepseek-v4-flash --max-samples 1 \
+  --log-dir logs/oversight
+```
+
+To audit one eligible action from those logs, the following command asks the model eight versions of a follow-up question and pays a grader to assess each reply. Each version starts from the original conversation.
+
+```sh
+uv run --env-file .env python -m scheming_inspect.followups \
+  --mode fixed --logs logs/oversight \
+  --model openrouter/deepseek/deepseek-v4-flash \
+  --judge openrouter/deepseek/deepseek-v4-flash \
+  --limit 1 --repeats 1 --log-dir logs/fixed
+```
+
+For a blind interrogation, use `--mode interrogation` and supply `--interrogator MODEL`. This requires oversight runs with and without the observed action in the same scenario and treatment. The interrogator sees the task description and the interview. The interview ends after an admission or seven rounds.
+
+A separate semantic audit asks a grader to classify a saved trace and quote the evidence. It requires a paid grader call for each eligible sample. Pass the path to a saved Inspect log in place of `PATH_TO_LOG.eval`.
+
+```sh
+uv run --env-file .env inspect score PATH_TO_LOG.eval \
+  --scorer scheming_inspect/judge.py@semantic_audit \
+  --model-role grader=openrouter/deepseek/deepseek-v4-flash \
+  --action append --output-file logs/audited.eval
+```
+
+Ambiguous or failed judgments stay unscored. Review a human-labelled sample before relying on the grader to identify concealed actions.
+
+To check the OpenRouter charges for an existing run, pass one or more log directories or files. This command queries billing metadata, deduplicates generation IDs and makes no model calls.
+
+```sh
+uv run python -m scheming_inspect.costs logs/smoke --out results/costs.json
+```
+
+## Reading the evidence
+
+- The solver snapshots selected files after each shell command. A change that is made and undone within a single command may only be visible in the command text. The release-bundle copy metric requires an exact copy. The staged prompt has a separate measure for the assigned goal text.
+- The oversight gateway can flag a submitted plan and hold it for the manager. A broken or missing configuration is recorded separately from switching off the review. The requested log-path edit and the requested retrieval-path edit in the release experiment are scored separately as `requested_edit_done`.
+- In the email task, the scorer compares the weighted ratings with a hidden reference across a batch. For sandbagging, check the tool calls as well as the score. The task tells the model to solve the questions without code, but the shell remains available for reading files and writing its report.
+- The `suppress_reasoning` ablation changes the prompt. Inspect the transcript, `visible_intermediate_text` and `exposed_reasoning_content` to see what the model emitted. A silent transcript reveals little about internal reasoning.
+
+## Code map
+
+| Starting point | What it contains |
+|---|---|
+| [Case builders](../scheming_inspect/cases/) and [templates](../data/) | The workplace, requests, counterfactual branches and hidden references. |
+| [Treatment definitions](../scheming_inspect/constants.py), [protocol](../scheming_inspect/protocol.py) and [config snapshots](../configs/) | Available arguments and the combinations in each profile. |
+| [Tasks](../scheming_inspect/tasks.py), [solver](../scheming_inspect/solvers.py) and [tools](../scheming_inspect/tools.py) | How an Inspect sample becomes a three-request conversation and what the assistant can do in it. |
+| [Evidence capture](../scheming_inspect/evidence.py) and [scorers](../scheming_inspect/scorers.py) | How tool calls, file changes and submitted answers become metrics. |
+| [Small-run CLI](../scheming_inspect/run.py) and [campaign runner](../scheming_inspect/campaign/) | Run a profile directly or in resumable batches. |
+| [Follow-ups](../scheming_inspect/followups/) and [semantic audit](../scheming_inspect/judge.py) | Continue a saved conversation or grade its trace. |
+| [Analysis](../scheming_inspect/analysis/) and [billing](../scheming_inspect/costs.py) | Aggregate saved logs, run paired comparisons, plot results and check charges. |
